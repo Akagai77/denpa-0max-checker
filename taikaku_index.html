@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回避0最大判定</title>
+<meta name="description" content="電波人間のRPG FREE! 累計経験値と頭の形から回避0最大かどうかを判定するツール">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=Noto+Sans+JP:wght@400;700;900&display=swap">
+<style>
+:root{
+  --bg:#f2f5f6; --panel:#ffffff; --ink:#18262b; --mute:#5b6c72; --line:#cfdadd; --field:#f8fbfb;
+  --accent:#0a7487; --accent-ink:#ffffff;
+  --yes-bg:#dff3e6; --yes:#14653a; --no-bg:#e8eef0; --no:#33474e; --err-bg:#fbe4e1; --err:#a3231b;
+  --font:'Noto Sans JP',system-ui,-apple-system,'Hiragino Sans','Yu Gothic UI',sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f1a1e; --panel:#16252b; --ink:#e4eef0; --mute:#93a7ad; --line:#2a3f46; --field:#112028;
+  --accent:#4fc3d6; --accent-ink:#06242b;
+  --yes-bg:#14382a; --yes:#7fe0a6; --no-bg:#1d2f36; --no:#c3d3d8; --err-bg:#42201d; --err:#ff9a90; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1a1e; --panel:#16252b; --ink:#e4eef0; --mute:#93a7ad; --line:#2a3f46; --field:#112028;
+  --accent:#4fc3d6; --accent-ink:#06242b;
+  --yes-bg:#14382a; --yes:#7fe0a6; --no-bg:#1d2f36; --no:#c3d3d8; --err-bg:#42201d; --err:#ff9a90; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.6;
+  padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+h1{font-size:22px;margin:0}
+.lead{margin:6px 0 0;color:var(--mute);font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;display:flex;flex-direction:column;gap:14px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:3px}
+input,select,button{font:inherit;color:var(--ink)}
+input,select{width:100%;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:10px 12px;font-size:16px}
+input{font-family:var(--mono)}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:12px;font-weight:700;font-size:17px;cursor:pointer}
+button:hover{filter:brightness(1.08)}
+#out{border-radius:10px;padding:22px 16px;text-align:center;font-size:26px;font-weight:900;line-height:1.35;min-height:84px;display:flex;align-items:center;justify-content:center;border:2px solid transparent}
+#out.idle{background:transparent;border:2px dashed var(--line);color:var(--mute);font-size:15px;font-weight:400}
+#out.yes{background:var(--yes-bg);color:var(--yes);border-color:var(--yes)}
+#out.no{background:var(--no-bg);color:var(--no);border-color:var(--no)}
+#out.err{background:var(--err-bg);color:var(--err);border-color:var(--err);font-size:22px}
+.foot{font-size:14px;color:var(--mute);text-align:center}
+.foot a{color:var(--accent);overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>回避0最大判定</h1>
+    <p class="lead">経験値の情報と頭の形から回避0最大かどうか判別できます。回避0最大以外は判別できません。<br>Lv3以下はレベルが低すぎるため判定できません。</p>
+  </header>
+  <section class="card">
+    <div><label for="cum">累計経験値</label><input id="cum" inputmode="numeric" autocomplete="off" data-max="936000000"></div>
+    <div><label for="next">次のレベルまで</label><input id="next" inputmode="numeric" autocomplete="off" data-max="4700000"></div>
+    <div><label for="head">頭の形</label><select id="head"></select></div>
+    <button id="go">判定</button>
+  </section>
+  <div id="out" class="idle" role="status" aria-live="polite">ここに結果が出ます</div>
+  <p class="foot">ご意見・ご要望はDiscordのDMまで<br><a href="https://discord.com/users/1328955584292061184" target="_blank" rel="noopener">https://discord.com/users/1328955584292061184</a> (Discord: akagai1230)</p>
+</div>
+<script>
+// ===== CORE: level table, k snapping, battle simulation =====
+const CAP = {1:15,2:30,3:50,4:70,5:100,6:150,7:250,8:350,9:500};
+const HEADS = [
+  ['軽減なし(猫・三角・卵・丸・風船・石鹸・金魚鉢・スライムなど)',100],
+  ['3%カット(とげ)',97],
+  ['5%カット(ツボ・炎・レモン・ブロック・チューリップ・六角形・ネズミ・犬)',95],
+  ['6%カット(悪魔)',94],
+  ['8%カット(きらきら・イカ)',92],
+  ['10%カット(土星・月)',90],
+  ['12%カット(ヘッドホン)',88],
+  ['13%カット(砦)',87],
+  ['15%カット(星)',85],
+  ['18%カット(クワガタ)',82],
+  ['20%カット(太陽・うさ耳・ハート)',80],
+  ['30%カット(塔)',70]
+];
+const HEAD_PCTS = [...new Set(HEADS.map(h=>h[1]))];
+const SIZES = [97,98,99,100,101,102,103,104];
+
+// C[L] = cumulative EXP at level L (base: 100% size, equal head), D[L] = C[L+1]-C[L]
+const TABLE = (function(){
+  const D = new Array(501).fill(0), C = new Array(502).fill(0);
+  const mul = (d,n,m)=>Math.floor(d*n/m);
+  D[1]=10; D[2]=20; D[3]=41; D[4]=85;
+  const fillC = (to)=>{ for(let L=1;L<=to;L++) C[L+1]=C[L]+D[L]; };
+  for(let L=5;L<=74;L++){
+    const r = L<15?[14,10]: L<20?[13,10]: L<30?[11,10]: L<40?[103,100]: L<50?[102,100]: [1015,1000];
+    D[L]=mul(D[L-1],r[0],r[1]);
+  }
+  D[75]=58645;
+  for(let L=76;L<=98;L++) D[L]=mul(D[L-1],10552172,10000000);
+  fillC(98); D[99]=5000000-C[99];
+  D[100]=150000;
+  for(let L=101;L<=179;L++){ const r=L<120?[101,100]:L<145?[102,100]:[1025,1000]; D[L]=mul(D[L-1],r[0],r[1]); }
+  D[180]=725041;
+  for(let L=181;L<=198;L++) D[L]=mul(D[L-1],1027741,1000000);
+  fillC(198); D[199]=50000000-C[199];
+  D[200]=700000;
+  // Lv290-298: x1.02954 (fitted on real data, +-1), Lv299 is clamped so that C(300)=200,000,000
+  for(let L=201;L<=298;L++){ const r=L<210?[102,100]:L<240?[1015,1000]:L<290?[101,100]:[1029540,1000000]; D[L]=mul(D[L-1],r[0],r[1]); }
+  fillC(298); D[299]=200000000-C[299];
+  D[300]=1300000;
+  for(let L=301;L<=379;L++){ const r=L<310?[102,100]:L<340?[1015,1000]:[1012,1000]; D[L]=mul(D[L-1],r[0],r[1]); }
+  D[380]=4007216;
+  for(let L=381;L<=398;L++) D[L]=mul(D[L-1],1024006,1000000);
+  fillC(398); D[399]=500000000-C[399];
+  D[400]=3000000;
+  for(let L=401;L<=498;L++){
+    let d;
+    if(L<=409) d=mul(D[L-1],101,100);
+    else if(L<=439) d=mul(D[L-1],1007,1000);
+    else d=Math.min(mul(D[L-1],1003,1000),4425092);
+    D[L]=d;
+  }
+  fillC(498); D[499]=900000000-C[499];
+  fillC(499);
+  return {C,D};
+})();
+const C = TABLE.C;
+
+// Threshold function builder. Picks head%/size% so that the displayed (cum+next) is reproduced exactly.
+function makeThreshold(Lv, cum, next, headPct){
+  const W = next>0 ? cum+next : null;
+  const target = W!==null ? C[Lv+1] : C[Lv];
+  const value = W!==null ? W : cum;
+  const f2 = (L,h,s)=>Math.floor(Math.floor(C[L]*h/100)*s/100);
+  const f1 = (L,h,s)=>Math.floor(C[L]*h*s/10000);
+  const cands=[];
+  const heads = headPct ? [headPct] : HEAD_PCTS;
+  const lvIdx = W!==null ? Lv+1 : Lv;
+  for(const pass of (headPct?[0,1]:[0])){
+    const hs = pass===0 ? heads : HEAD_PCTS;
+    for(const h of hs) for(const s of SIZES){
+      if(f2(lvIdx,h,s)===value) cands.push({h,s,two:true});
+      else if(f1(lvIdx,h,s)===value) cands.push({h,s,two:false});
+    }
+    if(cands.length) break;
+  }
+  if(cands.length){
+    const raw = value/target;
+    cands.sort((a,b)=>Math.abs(a.h*a.s/10000-raw)-Math.abs(b.h*b.s/10000-raw));
+    let c=cands[0];
+    if(cands.length>1 && Lv<20){ const c100=cands.find(x=>x.s===100); if(c100) c=c100; }
+    return {T:(L)=>c.two?f2(L,c.h,c.s):f1(L,c.h,c.s), k:c.h*c.s/10000, h:c.h, s:c.s, exact:true, ambiguous:cands.length>1 && (Lv<20)};
+  }
+  const k = value/target;
+  return {T:(L)=>Math.floor(C[L]*k+1e-9), k, h:null, s:null, exact:false, ambiguous:false};
+}
+function levelFromCum(T, cum, cap){
+  let lo=1, hi=cap;
+  while(lo<hi){ const mid=(lo+hi+1)>>1; if(T(mid)<=cum) lo=mid; else hi=mid-1; }
+  return lo;
+}
+
+// chars: [{active,Lv,cum,equip,cap,T}], opts: {support:boolean}
+function runBattle(chars, supportOn, E, fainted, boost){
+  const idx=[]; for(let i=0;i<chars.length;i++) if(chars[i].active && !fainted[i]) idx.push(i);
+  const res={E, gains:new Array(chars.length).fill(0), waste:new Array(chars.length).fill(0), N:0, pct:0, supLv:null};
+  if(!idx.length || !(E>0)) return res;
+  let sumLv=0; for(const i of idx) sumLv+=chars[i].Lv;
+  const supLv=Math.floor(sumLv/idx.length);
+  const sup = supportOn ? 1 : 0;
+  const N = idx.length + sup;
+  const sumAll = idx.reduce((a,i)=>a+chars[i].Lv+2,0) + (sup? supLv+2 : 0);
+  const pctNum = 100+15*(8-N);
+  res.N=N; res.pct=pctNum/100; res.supLv = sup?supLv:null;
+  for(const i of idx){
+    const c=chars[i];
+    const mulNum = 1000+1000*boost+Math.round(Math.min(c.equip||0,2)*1000);
+    const x = E*N*pctNum*(c.Lv+2)*mulNum/(100*sumAll*1000);
+    const g = Math.floor(x+1e-6);
+    let newCum=c.cum+g;
+    const cap=c.cap;
+    let Lv=levelFromCum(c.T,newCum,cap);
+    if(Lv>=cap){
+      const lim = c.T(cap);   // at the level cap the cumulative EXP stops growing (Lv500 = 900,000,000 exactly)
+      if(newCum>lim){ res.waste[i]=newCum-Math.max(lim,c.cum); newCum=Math.max(lim,c.cum); }
+    }
+    res.gains[i]=g; c.cum=newCum; c.Lv=Lv;
+  }
+  return res;
+}
+// ===== END CORE =====
+
+</script>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+const hs=$('head');
+const ph=document.createElement('option');ph.value='';ph.textContent='選択してください';hs.append(ph);
+HEADS.forEach(h=>{const o=document.createElement('option');o.value=String(h[1]);o.textContent=h[0];hs.append(o);});
+const CAPS=[15,30,50,70,100,150,250,350,500];
+const T=(b,s,h)=>Math.floor(Math.floor(C[b]*s/100)*h/100);
+['cum','next'].forEach(id=>{const e=$(id);e.addEventListener('input',()=>{
+  let v=e.value.replace(/[０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[^0-9]/g,'').replace(/^0+(?=\d)/,'');
+  if(v!==''&&+v>+e.dataset.max)v=e.dataset.max; if(v!==e.value)e.value=v;});
+  e.addEventListener('keydown',ev=>{if(ev.key==='Enter')judge();});});
+function show(cls,txt){const o=$('out');o.className=cls;o.textContent=txt;}
+function judge(){
+  const cum=$('cum').value,nx=$('next').value,h=$('head').value===''?null:+$('head').value;
+  if(cum===''||nx===''||h==null){show('err','経験値か頭の形が間違っています');return;}
+  const W=+cum+ +nx;
+  // 次まで0 = カンスト確定(世代上限のLvで累計が止まっている)。それ以外は 累計+次まで = 次Lvの必要累計。
+  const bases=(+nx===0)?CAPS:Array.from({length:499},(_,i)=>i+2);
+  const target=(+nx===0)?+cum:W;
+  let max=false,other=false;
+  for(const b of bases){for(let s=96;s<=104;s++){if(T(b,s,h)===target){if(s===104)max=true;else other=true;}}}
+  if(max&&!other)show('yes','回避0最大です');
+  else if(max&&other)show('err','レベルが低すぎます');
+  else if(other)show('no','回避0最大ではありません');
+  else show('err','経験値か頭の形が間違っています');
+}
+$('go').addEventListener('click',judge);
+})();
+</script>
+
+</body>
+</html>
